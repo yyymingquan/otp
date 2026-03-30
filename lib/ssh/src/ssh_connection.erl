@@ -467,6 +467,14 @@ channel_data(ChannelId, DataType, Data0,
 %%%
 %%% Replies {Reply, UpdatedConnection}
 %%%
+%%% CVE-2025-32433: Reject connection protocol messages before authentication.
+%%% RFC4252 sec.6: Message numbers >= 80 are reserved for post-auth protocols.
+%%% Disconnect messages must always be handled regardless of auth state.
+handle_msg(#ssh_msg_disconnect{} = Msg, Connection, _Role, _SSH) ->
+    handle_msg_disconnect(Msg, Connection);
+handle_msg(_Msg, Connection, server, #ssh{authenticated = false}) ->
+    {disconnect, {?SSH_DISCONNECT_PROTOCOL_ERROR, "Connection refused"},
+        handle_stop(Connection)};
 
 handle_msg(#ssh_msg_channel_open_confirmation{recipient_channel = ChannelId, 
 					      sender_channel = RemoteId,
@@ -972,13 +980,7 @@ handle_msg(#ssh_msg_request_success{data = Data},
 	   #connection{requests = [{_, From, Fun} | Rest]} = Connection0, _, _SSH) ->
     Connection = Fun({success,Data}, Connection0),
     {[{channel_request_reply, From, {success, Data}}],
-     Connection#connection{requests = Rest}};
-
-handle_msg(#ssh_msg_disconnect{code = Code,
-			       description = Description},
-	   Connection, _, _SSH) ->
-    {disconnect, {Code, Description}, handle_stop(Connection)}.
-
+     Connection#connection{requests = Rest}}.
 
 %%%----------------------------------------------------------------
 %%% Returns pending responses to be delivered to the peer when a
@@ -1580,3 +1582,10 @@ send_environment_vars(ConnectionHandler, Channel, VarNames) ->
                              Var, Value, infinity)
               end
       end, success, VarNames).
+
+%%% CVE-2025-32433: Extracted disconnect handler to avoid being blocked
+%%% by the pre-auth reject clause above.
+handle_msg_disconnect(#ssh_msg_disconnect{code = Code,
+    description = Description},
+    Connection) ->
+    {disconnect, {Code, Description}, handle_stop(Connection)}.
